@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <link rel="manifest" href="manifest.json"/>
+  <title>CELPIP Flashcards</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; background:#f8fafc; color:#0f172a; }
+    .container { max-width: 820px; margin: 0 auto; padding: 16px; }
+    .card { background: white; border-radius: 16px; box-shadow: 0 6px 18px rgba(0,0,0,0.08); padding: 24px; }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; }
+    .btn { padding: 12px 16px; border-radius: 12px; border: 1px solid #e2e8f0; background:#fff; cursor: pointer; }
+    .btn.primary { background:#0ea5e9; color:white; border:none; }
+    .btn.good { background:#10b981; color:white; border:none; }
+    .btn.easy { background:#6366f1; color:white; border:none; }
+    .btn.again { background:#ef4444; color:white; border:none; }
+    .muted { color:#64748b; font-size: 14px; }
+    .input { width: 100%; padding: 12px; border-radius: 10px; border: 1px solid #cbd5e1; }
+    .pill { padding: 6px 10px; background:#e2e8f0; border-radius:999px; font-size:12px; }
+    .header { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; }
+    .title { font-weight:800; font-size: 22px; }
+    .select { padding:10px; border-radius:10px; border:1px solid #cbd5e1; background:white; }
+    .small { font-size:12px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="title">CELPIP Flashcards</div>
+      <div>
+        <select id="deckFilter" class="select">
+          <option value="All">All Decks</option>
+          <option>Writing</option>
+          <option>Speaking</option>
+          <option>Listening</option>
+          <option>Reading</option>
+        </select>
+        <button class="btn" id="exportBtn">Export JSON</button>
+        <button class="btn" id="importBtn">Import JSON</button>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px">
+      <div id="stats" class="muted small"></div>
+      <h2 id="front" style="margin:12px 0 8px 0">—</h2>
+      <p id="back" class="muted">Tap “Show” to reveal.</p>
+      <div class="row" style="margin-top: 16px">
+        <button class="btn primary" id="showBtn">Show</button>
+        <button class="btn again" id="againBtn">Again</button>
+        <button class="btn good" id="goodBtn">Good</button>
+        <button class="btn easy" id="easyBtn">Easy</button>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px">
+      <h3>Add New Card</h3>
+      <div class="row">
+        <input id="frontInput" class="input" placeholder="Front (word/expression)"/>
+        <input id="backInput" class="input" placeholder="Back (meaning/example)"/>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <select id="deckSelect" class="select">
+          <option>Writing</option>
+          <option>Speaking</option>
+          <option>Listening</option>
+          <option>Reading</option>
+        </select>
+        <button class="btn primary" id="addBtn">Add</button>
+      </div>
+      <div class="muted small" style="margin-top:8px">Tip: Add examples from your own writings/speeches.</div>
+    </div>
+
+    <div class="muted small">Install: On iPhone Safari → Share → Add to Home Screen to use it like an app (offline-ready).</div>
+  </div>
+
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => navigator.serviceWorker.register('./service-worker.js'));
+    }
+
+    const now = () => Date.now();
+    const day = 24*60*60*1000;
+
+    const intervals = [0, 1*day, 2*day, 4*day, 7*day, 14*day]; // box 0..5
+
+    let state = {
+      cards: [],
+      queue: [],
+      current: null,
+      showBack: false,
+      deck: 'All'
+    };
+
+    function loadCards() {
+      const saved = localStorage.getItem('celpip_cards_v1');
+      if (saved) {
+        state.cards = JSON.parse(saved);
+      } else {
+        fetch('./vocab.json').then(r => r.json()).then(seed => {
+          state.cards = seed.map(c => ({
+            ...c,
+            id: crypto.randomUUID(),
+            box: 1,
+            due: now()
+          }));
+          saveCards();
+          refreshQueue();
+          render();
+        });
+        return;
+      }
+      refreshQueue();
+      render();
+    }
+
+    function saveCards() {
+      localStorage.setItem('celpip_cards_v1', JSON.stringify(state.cards));
+    }
+
+    function refreshQueue() {
+      const dueCards = state.cards.filter(c => (state.deck==='All' || c.deck===state.deck) && c.due <= now());
+      // sort by oldest due first
+      dueCards.sort((a,b)=> a.due - b.due);
+      state.queue = dueCards;
+      state.current = state.queue[0] || null;
+      state.showBack = false;
+    }
+
+    function schedule(card, rating) {
+      // rating: -1=again, 0=good, +1=easy
+      if (rating === -1) {
+        card.box = 1;
+      } else if (rating === 0) {
+        card.box = Math.min(card.box + 1, 5);
+      } else if (rating === 1) {
+        card.box = Math.min(card.box + 2, 5);
+      }
+      const interval = intervals[card.box];
+      card.due = now() + interval;
+      saveCards();
+      refreshQueue();
+      render();
+    }
+
+    function addCard(front, back, deck) {
+      if (!front || !back) return;
+      state.cards.push({
+        id: crypto.randomUUID(),
+        front, back, deck, box: 1, due: now()
+      });
+      saveCards();
+      refreshQueue();
+      render();
+    }
+
+    function render() {
+      const statsEl = document.getElementById('stats');
+      const frontEl = document.getElementById('front');
+      const backEl = document.getElementById('back');
+
+      const total = state.cards.length;
+      const due = state.queue.length;
+      statsEl.textContent = `Deck: ${state.deck} • Due: ${due} / ${total}`;
+
+      if (!state.current) {
+        frontEl.textContent = 'No due cards 🎉';
+        backEl.textContent = 'Add more cards or wait until some are due.';
+        document.getElementById('showBtn').disabled = true;
+        document.getElementById('againBtn').disabled = true;
+        document.getElementById('goodBtn').disabled = true;
+        document.getElementById('easyBtn').disabled = true;
+        return;
+      }
+
+      document.getElementById('showBtn').disabled = false;
+      document.getElementById('againBtn').disabled = false;
+      document.getElementById('goodBtn').disabled = false;
+      document.getElementById('easyBtn').disabled = false;
+
+      frontEl.textContent = state.current.front;
+      backEl.textContent = state.showBack ? state.current.back : 'Tap “Show” to reveal.';
+    }
+
+    // Event listeners
+    document.getElementById('showBtn').addEventListener('click', ()=>{
+      state.showBack = true; render();
+    });
+    document.getElementById('againBtn').addEventListener('click', ()=>{
+      if (state.current) schedule(state.current, -1);
+    });
+    document.getElementById('goodBtn').addEventListener('click', ()=>{
+      if (state.current) schedule(state.current, 0);
+    });
+    document.getElementById('easyBtn').addEventListener('click', ()=>{
+      if (state.current) schedule(state.current, 1);
+    });
+    document.getElementById('addBtn').addEventListener('click', ()=>{
+      const f = document.getElementById('frontInput').value.trim();
+      const b = document.getElementById('backInput').value.trim();
+      const d = document.getElementById('deckSelect').value;
+      addCard(f,b,d);
+      document.getElementById('frontInput').value='';
+      document.getElementById('backInput').value='';
+    });
+    document.getElementById('deckFilter').addEventListener('change',(e)=>{
+      state.deck = e.target.value;
+      refreshQueue(); render();
+    });
+
+    document.getElementById('exportBtn').addEventListener('click', ()=>{
+      const data = JSON.stringify(state.cards, null, 2);
+      const blob = new Blob([data], {type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'celpip_cards_export.json';
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    document.getElementById('importBtn').addEventListener('click', ()=>{
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'application/json';
+      input.onchange = (e)=>{
+        const file = e.target.files[0];
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const arr = JSON.parse(reader.result);
+            if (Array.isArray(arr)) {
+              // basic normalization
+              const normalized = arr.map(c => ({
+                id: c.id || crypto.randomUUID(),
+                front: c.front || c.term || '',
+                back: c.back || c.definition || '',
+                deck: c.deck || 'Writing',
+                box: c.box || 1,
+                due: c.due || now()
+              })).filter(c => c.front && c.back);
+              state.cards = normalized;
+              saveCards(); refreshQueue(); render();
+            } else {
+              alert('Invalid file format.');
+            }
+          } catch (err) {
+            alert('Could not import file.');
+          }
+        };
+        reader.readAsText(file);
+      };
+      input.click();
+    });
+
+    loadCards();
+  </script>
+</body>
+</html>
